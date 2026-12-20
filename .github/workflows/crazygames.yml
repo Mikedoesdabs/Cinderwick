@@ -1,0 +1,52 @@
+name: Build CrazyGames ZIP
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-crazygames:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build HTML5 package for CrazyGames
+        run: npm run build:crazygames
+
+      - name: Zip game files (index.html at root)
+        run: |
+          cd dist-crazygames
+          zip -r ../cinderwick-crazygames.zip .
+
+      - name: Publish downloadable ZIP to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="crazygames-latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" cinderwick-crazygames.zip --clobber
+          else
+            gh release create "$TAG" cinderwick-crazygames.zip \
+              --title "CrazyGames Build (Latest)" \
+              --notes "Ready-to-upload HTML5 ZIP for CrazyGames (index.html at root, relative asset paths)." \
+              --latest
+          fi
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinderwick-crazygames-zip
+          path: cinderwick-crazygames.zip
