@@ -835,6 +835,9 @@ export class NightmareEngine {
     lighterPressed: false,
   };
 
+  private resizeObserver: ResizeObserver | null = null;
+  private resizeTimerId: number | null = null;
+
   constructor(container: HTMLElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
@@ -876,16 +879,18 @@ export class NightmareEngine {
     this.renderer.shadowMap.enabled = !isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    const width = Math.max(1, this.container.clientWidth);
-    const height = Math.max(1, this.container.clientHeight);
-    this.renderer.setSize(width, height);
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.renderer.setSize(width, height, false);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.container.appendChild(this.renderer.domElement);
 
+    const aspect = width / height;
+    const initFov = aspect < 1.35 ? THREE.MathUtils.clamp((44 / Math.max(0.45, aspect)) * 1.1, 44, 72) : 44;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(44, width / height, 0.2, 120);
+    this.camera = new THREE.PerspectiveCamera(initFov, aspect, 0.2, 120);
     this.camera.position.set(0, 2.5, 9.8);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -910,6 +915,12 @@ export class NightmareEngine {
     }
 
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleOrientationChange);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
@@ -924,14 +935,25 @@ export class NightmareEngine {
     this.emitHud('Graphics context paused. Reload to resume.');
   };
 
+  private handleOrientationChange = (): void => {
+    this.handleResize();
+    if (this.resizeTimerId !== null) window.clearTimeout(this.resizeTimerId);
+    this.resizeTimerId = window.setTimeout(() => {
+      this.resizeTimerId = null;
+      this.handleResize();
+    }, 180);
+  };
+
   private handleResize = (): void => {
     if (this.disposed || !this.renderer) return;
-    const width = Math.max(1, this.container.clientWidth);
-    const height = Math.max(1, this.container.clientHeight);
+    const width = Math.max(1, this.container.clientWidth || window.visualViewport?.width || window.innerWidth);
+    const height = Math.max(1, this.container.clientHeight || window.visualViewport?.height || window.innerHeight);
     const pr = 1;
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    this.camera.aspect = aspect;
+    this.camera.fov = aspect < 1.35 ? THREE.MathUtils.clamp((44 / Math.max(0.45, aspect)) * 1.1, 44, 72) : 44;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
+    this.renderer.setSize(width, height, false);
     this.renderer.setPixelRatio(pr);
   };
 
@@ -9871,7 +9893,15 @@ export class NightmareEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 
+    if (this.resizeTimerId !== null) {
+      window.clearTimeout(this.resizeTimerId);
+      this.resizeTimerId = null;
+    }
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
 

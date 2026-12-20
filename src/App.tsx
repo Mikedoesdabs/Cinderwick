@@ -6,6 +6,8 @@ import {
   HelpCircle,
   KeyRound,
   Lock,
+  Maximize2,
+  Minimize2,
   Monitor,
   Pause,
   Play,
@@ -90,6 +92,8 @@ export default function App() {
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>(
     () => saved.selectedCharacter ?? 'mote',
   );
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [canFullscreen, setCanFullscreen] = useState(false);
   const touchMode = controlMode === 'mobile';
   const joystickBaseRef = useRef<HTMLDivElement | null>(null);
   const joystickPointerIdRef = useRef<number | null>(null);
@@ -138,6 +142,59 @@ export default function App() {
       localStorage.setItem(CONTROL_MODE_KEY, mode);
     } catch {
       // ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitFullscreenEnabled?: boolean;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    setCanFullscreen(
+      Boolean(
+        (doc.fullscreenEnabled && root.requestFullscreen) ||
+          (doc.webkitFullscreenEnabled && root.webkitRequestFullscreen) ||
+          root.requestFullscreen ||
+          root.webkitRequestFullscreen,
+      ),
+    );
+    const syncFs = () => {
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
+  const handleToggleFullscreen = async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } else {
+        if (root.requestFullscreen) await root.requestFullscreen();
+        else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+        const orientation = screen.orientation as ScreenOrientation & {
+          lock?: (type: string) => Promise<void>;
+        };
+        orientation?.lock?.('landscape').catch(() => {});
+      }
+    } catch {
+      // ignore fullscreen errors on unsupported browsers
     }
   };
 
@@ -230,7 +287,7 @@ export default function App() {
           : 0.46;
 
   return (
-    <main className="relative w-screen h-[100dvh] overflow-hidden bg-[#07090d] text-[#ece8df]">
+    <main className="fixed inset-0 w-full h-full overflow-hidden bg-[#07090d] text-[#ece8df]">
       {/* Dedicated Three.js WebGL Viewport Container */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
@@ -283,7 +340,7 @@ export default function App() {
       )}
 
       {hud.phase === 'PLAYING' && (
-        <header className="pointer-events-none absolute top-0 left-0 right-0 z-20 flex items-start justify-between gap-6 px-6 py-5">
+        <header className="safe-header-pad pointer-events-none absolute top-0 left-0 right-0 z-20 flex items-start justify-between gap-3">
           <div className="max-w-xl">
             <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#eab354]/90 drop-shadow">
               {hud.chapterTitle}
@@ -347,6 +404,16 @@ export default function App() {
                 <span>H</span>
               </button>
             )}
+            {canFullscreen && (
+              <button
+                type="button"
+                onClick={handleToggleFullscreen}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                className="flex h-10 w-10 items-center justify-center border border-[#2c3340] bg-[#0b0e14]/90 text-[#d8d3c9] transition-colors hover:border-[#eab354] hover:text-[#eab354] focus-visible:outline-2 focus-visible:outline-[#eab354]"
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+            )}
             <button
               type="button"
               onClick={handleToggleMute}
@@ -359,10 +426,10 @@ export default function App() {
               type="button"
               onClick={() => engineRef.current?.setPhase('PAUSED')}
               aria-label="Pause game"
-              className="flex h-10 items-center gap-2 border border-[#2c3340] bg-[#0b0e14]/90 px-4 text-xs font-medium text-[#ece8df] transition-colors hover:border-[#eab354] hover:text-[#eab354] focus-visible:outline-2 focus-visible:outline-[#eab354] whitespace-nowrap"
+              className="flex h-10 items-center gap-2 border border-[#2c3340] bg-[#0b0e14]/90 px-3 sm:px-4 text-xs font-medium text-[#ece8df] transition-colors hover:border-[#eab354] hover:text-[#eab354] focus-visible:outline-2 focus-visible:outline-[#eab354] whitespace-nowrap"
             >
               <Pause className="h-3.5 w-3.5" />
-              Pause
+              <span className="hidden sm:inline">Pause</span>
             </button>
           </div>
         </header>
@@ -370,7 +437,13 @@ export default function App() {
 
       {/* Contextual Action Prompt & Checkpoint Toast (Clean Bottom Edge — press H for Guide) */}
       {hud.phase === 'PLAYING' && (hud.checkpointNotice || hud.promptText) && (
-        <div className="pointer-events-none absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-2 px-4 text-center">
+        <div
+          className={
+            touchMode
+              ? 'pointer-events-none absolute bottom-36 sm:bottom-28 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-2 px-4 text-center'
+              : 'pointer-events-none absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-2 px-4 text-center'
+          }
+        >
           {hud.checkpointNotice && (
             <div className="scary-text border border-[#59241b]/80 bg-[#0b0707]/92 px-5 py-1.5 font-display text-sm tracking-[0.06em] text-[#d95b43]">
               {hud.checkpointNotice}
@@ -515,17 +588,25 @@ export default function App() {
 
       {/* Touch Controls (Mobile mode — virtual joystick + action buttons) */}
       {hud.phase === 'PLAYING' && touchMode && (
-        <div className="safe-controls-pad pointer-events-auto absolute inset-x-0 bottom-0 z-30 flex items-end justify-between touch-none">
+        <div className="safe-controls-pad pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end justify-between gap-2 select-none">
           {/* Draggable Virtual Joystick */}
           <div
             ref={joystickBaseRef}
             onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
+              if (joystickPointerIdRef.current !== null) return;
+              e.preventDefault();
+              e.stopPropagation();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore if pointer capture is unavailable
+              }
               joystickPointerIdRef.current = e.pointerId;
               updateJoystickFromEvent(e.clientX, e.clientY);
             }}
             onPointerMove={(e) => {
               if (joystickPointerIdRef.current !== e.pointerId) return;
+              e.preventDefault();
               updateJoystickFromEvent(e.clientX, e.clientY);
             }}
             onPointerUp={(e) => {
@@ -536,8 +617,13 @@ export default function App() {
               if (joystickPointerIdRef.current !== e.pointerId) return;
               resetJoystick();
             }}
+            onLostPointerCapture={(e) => {
+              if (joystickPointerIdRef.current !== e.pointerId) return;
+              resetJoystick();
+            }}
+            onContextMenu={(e) => e.preventDefault()}
             aria-label="Movement joystick"
-            className="relative flex h-28 w-28 items-center justify-center rounded-full border-2 border-[#4f3e26] bg-[#0b0e14]/80 shadow-[inset_0_0_24px_rgba(0,0,0,0.85)]"
+            className="pointer-events-auto touch-none select-none relative flex h-24 w-24 shrink-0 sm:h-28 sm:w-28 items-center justify-center rounded-full border-2 border-[#4f3e26] bg-[#0b0e14]/80 shadow-[inset_0_0_24px_rgba(0,0,0,0.85)]"
           >
             {/* Subtle brass cardinal ticks */}
             <span className="pointer-events-none absolute top-2 h-2 w-0.5 bg-[#8f6823]/70" />
@@ -546,48 +632,84 @@ export default function App() {
             <span className="pointer-events-none absolute right-2 h-0.5 w-2 bg-[#8f6823]/70" />
             {/* Thumbstick knob */}
             <div
-              className="pointer-events-none h-12 w-12 rounded-full border-2 border-[#d49a24] bg-[#1e1811]/95 shadow-[0_0_16px_rgba(201,138,34,0.35)]"
+              className="pointer-events-none h-10 w-10 sm:h-12 sm:w-12 rounded-full border-2 border-[#d49a24] bg-[#1e1811]/95 shadow-[0_0_16px_rgba(201,138,34,0.35)]"
               style={{
                 transform: `translate(${joyOffset.x}px, ${joyOffset.y}px)`,
               }}
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div
+            onContextMenu={(e) => e.preventDefault()}
+            className="pointer-events-none grid grid-cols-3 gap-1.5 sm:gap-2 touch-none select-none"
+          >
+            <div aria-hidden="true" className="pointer-events-none" />
             <button
               type="button"
-              onClick={() => engineRef.current?.toggleRun()}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                engineRef.current?.toggleRun();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  engineRef.current?.toggleRun();
+                }
+              }}
               aria-pressed={hud.isSprinting}
               className={
                 hud.isSprinting
-                  ? 'flex h-12 px-3.5 items-center justify-center border border-[#f2ca77] bg-[#241c11]/95 text-xs font-semibold text-[#f4d48c]'
-                  : 'flex h-12 px-3.5 items-center justify-center border border-[#2f3644] bg-[#0b0e14]/90 text-xs font-medium active:border-[#eab354]'
+                  ? 'pointer-events-auto touch-none select-none flex h-11 sm:h-12 min-w-[64px] sm:min-w-[78px] px-2.5 sm:px-3.5 items-center justify-center border border-[#f2ca77] bg-[#241c11]/95 text-[11px] sm:text-xs font-semibold text-[#f4d48c]'
+                  : 'pointer-events-auto touch-none select-none flex h-11 sm:h-12 min-w-[64px] sm:min-w-[78px] px-2.5 sm:px-3.5 items-center justify-center border border-[#2f3644] bg-[#0b0e14]/90 text-[11px] sm:text-xs font-medium active:border-[#eab354]'
               }
             >
               Run
             </button>
             <button
               type="button"
-              onClick={() => engineRef.current?.toggleCrouch()}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                engineRef.current?.toggleCrouch();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  engineRef.current?.toggleCrouch();
+                }
+              }}
               aria-pressed={hud.isCrouchToggled}
               className={
                 hud.isCrouchToggled
-                  ? 'flex h-12 px-3.5 items-center justify-center border border-[#f2ca77] bg-[#241c11]/95 text-xs font-semibold text-[#f4d48c]'
-                  : 'flex h-12 px-3.5 items-center justify-center border border-[#2f3644] bg-[#0b0e14]/90 text-xs font-medium active:border-[#eab354]'
+                  ? 'pointer-events-auto touch-none select-none flex h-11 sm:h-12 min-w-[64px] sm:min-w-[78px] px-2.5 sm:px-3.5 items-center justify-center border border-[#f2ca77] bg-[#241c11]/95 text-[11px] sm:text-xs font-semibold text-[#f4d48c]'
+                  : 'pointer-events-auto touch-none select-none flex h-11 sm:h-12 min-w-[64px] sm:min-w-[78px] px-2.5 sm:px-3.5 items-center justify-center border border-[#2f3644] bg-[#0b0e14]/90 text-[11px] sm:text-xs font-medium active:border-[#eab354]'
               }
             >
               Crouch
             </button>
             <button
               type="button"
-              onClick={() => engineRef.current?.setTouchControl('lighterPressed', true)}
-              className="flex h-12 px-3.5 items-center justify-center border border-[#2f3644] bg-[#0b0e14]/90 text-xs font-medium text-[#eab354] active:border-[#eab354]"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                engineRef.current?.setTouchControl('lighterPressed', true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  engineRef.current?.setTouchControl('lighterPressed', true);
+                }
+              }}
+              className="pointer-events-auto touch-none select-none flex h-11 sm:h-12 min-w-[64px] sm:min-w-[78px] px-2.5 sm:px-3.5 items-center justify-center border border-[#2f3644] bg-[#0b0e14]/90 text-[11px] sm:text-xs font-medium text-[#eab354] active:border-[#eab354]"
             >
               Light
             </button>
             <button
               type="button"
-              onPointerDown={() => {
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
                 engineRef.current?.setTouchControl('interactPressed', true);
                 engineRef.current?.setTouchControl('interactHeld', true);
               }}
@@ -596,16 +718,20 @@ export default function App() {
               onPointerLeave={() => engineRef.current?.setTouchControl('interactHeld', false)}
               className={
                 hud.promptText
-                  ? 'flex h-12 px-3.5 items-center justify-center border border-[#d49a24] bg-[#241c11]/95 text-xs font-semibold text-[#f4d48c] active:bg-[#362815]'
-                  : 'flex h-12 px-3.5 items-center justify-center border border-[#2f3644] bg-[#0b0e14]/90 text-xs font-medium text-[#ece8df] active:border-[#eab354]'
+                  ? 'pointer-events-auto touch-none select-none flex h-11 sm:h-12 min-w-[64px] sm:min-w-[78px] px-2.5 sm:px-3.5 items-center justify-center border border-[#d49a24] bg-[#241c11]/95 text-[11px] sm:text-xs font-semibold text-[#f4d48c] active:bg-[#362815]'
+                  : 'pointer-events-auto touch-none select-none flex h-11 sm:h-12 min-w-[64px] sm:min-w-[78px] px-2.5 sm:px-3.5 items-center justify-center border border-[#2f3644] bg-[#0b0e14]/90 text-[11px] sm:text-xs font-medium text-[#ece8df] active:border-[#eab354]'
               }
             >
               Interact
             </button>
             <button
               type="button"
-              onPointerDown={() => engineRef.current?.setTouchControl('jumpPressed', true)}
-              className="flex h-12 px-5 items-center justify-center border border-[#8f6823] bg-[#c98a22] text-xs font-semibold text-[#0b0d12] active:bg-[#dea036]"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                engineRef.current?.setTouchControl('jumpPressed', true);
+              }}
+              className="pointer-events-auto touch-none select-none flex h-11 sm:h-12 min-w-[64px] sm:min-w-[78px] px-3 sm:px-4 items-center justify-center border border-[#8f6823] bg-[#c98a22] text-[11px] sm:text-xs font-semibold text-[#0b0d12] active:bg-[#dea036]"
             >
               Jump
             </button>
@@ -623,8 +749,8 @@ export default function App() {
 
       {/* Title Screen */}
       {hud.phase === 'TITLE' && (
-        <section className="safe-title-pad absolute inset-0 z-30 flex items-center justify-start overflow-y-auto bg-gradient-to-r from-[#07090d]/95 via-[#07090d]/72 to-transparent md:px-14">
-          <div className="w-full max-w-xl">
+        <section className="safe-title-pad absolute inset-0 z-30 flex items-start justify-start overflow-y-auto overscroll-contain bg-gradient-to-r from-[#07090d]/95 via-[#07090d]/72 to-transparent md:px-14">
+          <div className="my-auto w-full max-w-xl py-2">
             <div className="flex items-center gap-4">
               <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-full border-2 border-[#a87e34] bg-[#120e0b] shadow-[0_0_24px_rgba(201,138,34,0.28)] md:h-20 md:w-20">
                 <img
@@ -683,6 +809,17 @@ export default function App() {
               >
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
+              {canFullscreen && (
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                  className="inline-flex h-10 items-center gap-2 border border-[#2e3542] bg-[#0c1016]/90 px-3.5 text-xs font-medium text-[#d6d1c7] transition-colors hover:border-[#eab354] hover:text-[#f2ca77] whitespace-nowrap"
+                >
+                  {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                  {isFullscreen ? 'Exit Full' : 'Fullscreen'}
+                </button>
+              )}
               <PWAInstallButton />
             </div>
 
